@@ -4,9 +4,9 @@ Unofficial firmware for the **Polyend Tracker+**, built on
 [Polyend's Tracker Community Edition (CE)](https://github.com/polyend/tracker-ce). It adds a
 few workflow features to CE and leaves everything else as CE has it.
 
-**Download: [PNEMv3 for the Tracker+](https://github.com/P-N-E-M/pnem-tracker-ce/releases/latest)**
-(`TrackerPlus_PNEMv3_1.0.0.ptf`), and an experimental build for the Tracker Mini
-(`TrackerMini_PNEMv3_1.0.0.ptf`). See [Install](#install), and read the
+**Download: [PNEMv4 for the Tracker+](https://github.com/P-N-E-M/pnem-tracker-ce/releases/latest)**
+(`TrackerPlus_PNEMv4_1.1.1.ptf`), built on CE 1.1.1, and an experimental build for the Tracker
+Mini (`TrackerMini_PNEMv4_1.1.1.ptf`). See [Install](#install), and read the
 [Disclaimer](#disclaimer) first.
 
 PNEM CE is one musician's Tracker: features I find handy, built for my own use and released
@@ -311,8 +311,9 @@ list. The other play modes keep CE's buttons.
   and the loop jumps as in CE.
 - **Time:** the value is in the sample's own time, like the loop points: an octave up, the
   fade takes half as long.
-- **Streamed samples** (streaming set when importing) don't crossfade: the frames across the
-  seam aren't in memory. Pingpong Loop has no jump and is left as it is.
+- **Streamed samples** (`[S]` in the Sample Loader) don't crossfade: the frames across the
+  seam aren't in memory. Crossfade is then greyed out and shows `[S]`; the value is kept and
+  works again once the sample is back in RAM. Pingpong Loop has no jump and is left as it is.
 - **Saved in the instrument:** the value travels with the project, a copied instrument and a
   `.pti` file. It sits in bytes the instrument file already had as padding, so CE loads
   these files as before and ignores it.
@@ -353,10 +354,9 @@ folder of your choice. Load it into any project with the Sample Loader, as befor
 - The button that said **Delete unused** now says **More**, with two dots as in Sample Playback's
   Slice. It toggles a second row of buttons: **Delete unused** (as before) and **Save
   instrument**. The lists work as usual on both rows, so you can pick another instrument.
-- Select the instrument in the list, then **Save instrument**. A screen like Save Project's shows
-  the SD card's folders and the instruments and samples in them: **Enter** opens a folder, **New
-  Folder** makes one, **Cancel** goes back, **Save** asks for the name: the instrument's, or that
-  of the instrument file selected in the list (to replace it).
+- Select the instrument in the list, then **Save instrument**. CE's file browser opens, the same
+  one as CE's own Save `.pti`: pick or make a folder, then save under the instrument's name or
+  one of your own.
 - The file carries the name you give it: loaded back, the instrument has that name. The
   instrument in your project keeps its own.
 - A file with that name already there is replaced only after you confirm.
@@ -382,20 +382,25 @@ one go.
 ## Install
 
 1. **Back up your SD card's `Projects` folder.** CE saves patterns in a newer format that
-   older firmware can't read.
-2. **Download** `TrackerPlus_PNEMv3_1.0.0.ptf` (Tracker+) or the experimental
-   `TrackerMini_PNEMv3_1.0.0.ptf` (Tracker Mini) from the
+   older firmware can't read. A project saved with PNEMv4 (CE 1.1) no longer opens in PNEMv3.
+2. **Copy CE's `System` folder to the card.** Download
+   [`PolyendTracker_CE_SD_Card.zip`](https://github.com/polyend/tracker-ce/releases/download/v1.1.1/PolyendTracker_CE_SD_Card.zip) from CE 1.1.1, unzip it
+   and copy its `System` folder to the root of the SD card (merge it with the one that's
+   there). Without it the Tracker shows "SD /System/ content outdated" at start-up, and the
+   card's fonts, effects and synths are missing.
+3. **Download** `TrackerPlus_PNEMv4_1.1.1.ptf` (Tracker+) or the experimental
+   `TrackerMini_PNEMv4_1.1.1.ptf` (Tracker Mini) from the
    [latest release](https://github.com/P-N-E-M/pnem-tracker-ce/releases/latest) and copy it to the
    `/Firmware/` folder on the SD card.
-3. **Flash it** as in
+4. **Flash it** as in
    [Flashing on Hardware & Emergency Recovery](#4-flashing-on-hardware--emergency-recovery)
-   below. Config then shows the version as `1.0.0 PNEMv3`.
+   below. Config then shows the version as `1.1.1 PNEMv4`.
 
-Releases are named `PNEMv1`, `PNEMv2` and so on: Config shows `1.0.0 PNEMv3`, where `1.0.0`
+Releases are named `PNEMv1`, `PNEMv2` and so on: Config shows `1.1.1 PNEMv4`, where `1.1.1`
 is the CE version it is built on. Each release has a git tag of the same name, and is built
-from it with `make plus EDITION_NAME=PNEMv3` (and `make mini EDITION_NAME=PNEMv3` for the
+from it with `make plus EDITION_NAME=PNEMv4` (and `make mini EDITION_NAME=PNEMv4` for the
 Mini). A build of your own (`make plus`, as in
-[Building Firmware](#building-firmware) below) shows `1.0.0 PNEM`.
+[Building Firmware](#building-firmware) below) shows `1.1.1 PNEM`.
 
 ## Development
 
