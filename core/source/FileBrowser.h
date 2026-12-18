@@ -10,7 +10,7 @@ enum FileBrowserMode
     kProjectBrowser,
     kModBrowser,
     kSamplesBrowser,
-    kInstrumentBrowser, // PNEM CE: folders, .pti and .wav (Sample Loader > Save instrument)
+    kAllFilesBrowser,
 
 };
 
@@ -27,6 +27,8 @@ struct FileBrowserData
     char* fileNamesBuffer;
 
     const char* defaultPath;
+    const char* customExtension;
+    const char* packageMarkerFile = nullptr;
 
     // outputs
     int browserListLength;
@@ -67,9 +69,10 @@ class FileBrowser
 
     int getPathFolderLevel(char* path);
 
+    static bool checkFilenameExtension(const char* filename, const char* extension);
+
   private:
     static constexpr char kWavFileExtension[] = "wav";
-    static constexpr char kInstrumentFileExtension[] = "pti";
     static constexpr char kModFileExtension1[] = "mod";
     static constexpr char kModFileExtension2[] = "it";
 
@@ -81,8 +84,6 @@ class FileBrowser
 
     void openFolder(int position);
     void openParentFolder();
-
-    bool checkFilenameExtension(const char* filename, const char* extension);
 
     FileSystem* fileSystem;
     FileBrowserData* data;

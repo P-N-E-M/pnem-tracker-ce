@@ -35,4 +35,5 @@ class PolySynth : public AudioStream
     float gainDB[kSynthParts] = {};
     volatile bool muted[kSynthParts] = {};          // PNEM: Synth Mute, set from the UI
     float muteGain[kSynthParts];                    // PNEM: Synth Mute, the audio side's gain
+    uint8_t overloadCooldownBlocks = 0;
 };

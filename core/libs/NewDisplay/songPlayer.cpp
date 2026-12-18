@@ -14,8 +14,15 @@
 #define MAX_BLOCKS_VISIBLE   32
 #define MAX_PATTERNS_VISIBLE 12
 
-constexpr uint16_t blockWidth =
-  ((TOTAL_BLOCKS_WIDTH - BLOCKS_MARGIN * 2) - ((kAllTracks - 1) * BLOCK_SPACING)) / kAllTracks;
+static uint16_t calcBlockWidth(int allTracksCount)
+{
+    if (allTracksCount <= 0)
+    {
+        return 0;
+    }
+    return ((TOTAL_BLOCKS_WIDTH - BLOCKS_MARGIN * 2) - ((allTracksCount - 1) * BLOCK_SPACING)) /
+           allTracksCount;
+}
 //--------------------------------------------------------------------------------
 //--------------------------------------------------------------------------------
 //--------------------------------------------------------------------------------
@@ -653,10 +660,12 @@ void cSongPlayer::drawIcon(int pos, int row, int x, int y, int h)
             // Song Loop: the repeat signs, two glyphs of the 17 px bold font
             if (idx == songloop::kListIcon || idx == songloop::kArmedListIcon)
             {
-                // |: :| fills columns 8..27 of the pair, where CE's 20 px icon is; |: (13..19)
-                // sits in its middle
+                // |: :| (20 px) where CE's 20 px icon is, |: (7 px) in its middle; the signs sit
+                // centred in a pair of the font's cells (columns 8..27 and 13..19 of a 36 px pair)
                 const bool loop = idx == songloop::kListIcon;
-                API_CMD_TEXT(loop ? x - 8 : x - 6, y + row * h - 11, fonts[songloop::kSignFontIndex].handle, 0,
+                const int pair = 2 * fonts[songloop::kSignFontIndex].width;
+                const int dx = loop ? (pair - 20) / 2 : (pair - 7) / 2 - 1 - 7;
+                API_CMD_TEXT(x - dx, y + row * h - 11, fonts[songloop::kSignFontIndex].handle, 0,
                              loop ? songloop::kLoopSign : songloop::kArmedSign);
                 return;
             }
@@ -675,6 +684,11 @@ void cSongPlayer::drawIcon(int pos, int row, int x, int y, int h)
 void cSongPlayer::drawTrackNames()
 {
     const int allTracksCount = controlData->normalTracksCount + controlData->midiTracksCount;
+    if (allTracksCount <= 0)
+    {
+        return;
+    }
+    const uint16_t blockWidth = calcBlockWidth(allTracksCount);
 
     for (int track = 0; track < allTracksCount; track++)
     {
@@ -699,11 +713,7 @@ void cSongPlayer::drawTrackNames()
 
             API_BITMAP_SIZE(NEAREST, BORDER, BORDER, nameFont->height, nameFont->height);
 
-            API_CMD_LOADIDENTITY();
-            API_CMD_TRANSLATE(65536 * (nameFont->height / 2), 65536 * (nameFont->height / 2));
-            API_CMD_ROTATE(270 * 65536 / 360);
-            API_CMD_TRANSLATE(65536 * (-nameFont->height / 2), 65536 * (-nameFont->height / 2));
-            API_CMD_SETMATRIX();
+            API_BITMAP_ROTATE_270(nameFont->height);
 
             uint8_t strPtr = 0;
             int16_t x = posX + BLOCKS_MARGIN + ((blockWidth + BLOCK_SPACING) * track) +
@@ -766,6 +776,13 @@ void cSongPlayer::drawTrackNames()
 
 void cSongPlayer::fillBlocks()
 {
+    const int allTracksCount = controlData->normalTracksCount + controlData->midiTracksCount;
+    if (allTracksCount <= 0)
+    {
+        return;
+    }
+    const uint16_t blockWidth = calcBlockWidth(allTracksCount);
+
     API_LINE_WIDTH(kRedFrameWidth);
     API_BEGIN(RECTS);
 
@@ -774,7 +791,6 @@ void cSongPlayer::fillBlocks()
     maxPatternsVisible = std::min(maxPatternsVisible, MAX_PATTERNS_VISIBLE);
 
     selectionCalcInit = 0;
-    const int allTracksCount = controlData->normalTracksCount + controlData->midiTracksCount;
 
     for (int pattern = 0; pattern < maxPatternsVisible; pattern++)
     {
@@ -821,6 +837,13 @@ void cSongPlayer::fillBlocks()
 
 void cSongPlayer::drawProgressLine()
 {
+    const int allTracksCount = controlData->normalTracksCount + controlData->midiTracksCount;
+    if (allTracksCount <= 0)
+    {
+        return;
+    }
+    const uint16_t blockWidth = calcBlockWidth(allTracksCount);
+
     if (controlData->progress.isPlaying)
     {
         API_BLEND_FUNC(SRC_ALPHA, ZERO);
@@ -848,9 +871,9 @@ void cSongPlayer::drawProgressLine()
 
             uint16_t localX, localY, localWidth;
             localX = posX + BLOCKS_MARGIN;
-            localWidth = (blockWidth + BLOCK_SPACING) * kAllTracks - BLOCK_SPACING;
+            localWidth = (blockWidth + BLOCK_SPACING) * allTracksCount - BLOCK_SPACING;
 
-            if (controlData->progress.trackPreview < 8)
+            if (controlData->progress.trackPreview < allTracksCount)
             {
                 localX += controlData->progress.trackPreview * (blockWidth + BLOCK_SPACING);
                 localWidth = blockWidth;

@@ -13,6 +13,7 @@
 #include "mtStructs.h"
 #include "songLoop.h"
 #include "util_math.h"
+#include <algorithm>
 
 cSongEditor songEditor;
 
@@ -415,6 +416,7 @@ void cSongEditor::lightUpPadBoard()
     padsBacklight.clearGlobalPads(0, 1, 1);
 
     bool isBeatSlice =
+      mtProject.values.lastUsedInstrument < kSampleInstrumentsCount &&
       mtProject.instrument[mtProject.values.lastUsedInstrument].playMode == playModeBeatSlice;
 
     if (isBeatSlice)
@@ -745,12 +747,17 @@ static void functDeleteSlot()
         return;
     }
 
-    mtProject.song.playlist[SE->songLength] = 0;
+    // A song that fills the playlist has no terminator after its last slot.
+    if (SE->songLength < SONG_MAX)
+    {
+        mtProject.song.playlist[SE->songLength] = 0;
+    }
 
-    for (int i = SE->selectedSongPosition; i < SE->songLength; i++)
+    for (int i = SE->selectedSongPosition; i < SE->songLength - 1; i++)
     {
         mtProject.song.playlist[i] = mtProject.song.playlist[i + 1];
     }
+    mtProject.song.playlist[SE->songLength - 1] = 0;
 
     SE->songLength--;
 
@@ -1204,6 +1211,27 @@ void cSongEditor::changeSongPositionSelection(int16_t value)
     refreshSongPlayerSelectedSlot();
 }
 
+void cSongEditor::goToSongTop()
+{
+    if (selectedSongPosition == 0)
+    {
+        return;
+    }
+
+    if (SE->editMode == 0)
+    {
+        if (!sequencer.isStop())
+        {
+            return;
+        }
+    }
+
+    selectedSongPosition = 0;
+
+    refreshPatternsList();
+    refreshSongPlayerSelectedSlot();
+}
+
 //======================================================================================================================
 //==============================================================================================
 void cSongEditor::refreshEditMode()
@@ -1270,8 +1298,8 @@ void cSongEditor::readSong()
     }
     patternsList.start = selectedSongPosition;
 
-    songPlayerData.normalTracksCount = kSampleTracks;
-    songPlayerData.midiTracksCount = kMidiTracks;
+    songPlayerData.normalTracksCount = getProjectActiveSampleTracks();
+    songPlayerData.midiTracksCount = getProjectActiveMidiTracks();
     songPlayerData.normalTracksNames = &mtProject.values.TrackNames[0][0];
     songPlayerData.midiTracksNames = &mtProject.values.midiTrackNames[0][0];
     songPlayerData.normalTracksNamesBuffLen = 21;
@@ -1285,7 +1313,55 @@ void cSongEditor::readSong()
     songPlayerData.isListActive = 1;
     songPlayerData.isEditMode = &editMode;
 
+    const uint8_t maxTracks = getProjectMaxTracks();
+    if (songPlayerData.selection.startTrack >= maxTracks)
+    {
+        songPlayerData.selection.startTrack = maxTracks - 1;
+    }
+    const uint8_t remainingTracks = maxTracks - songPlayerData.selection.startTrack;
+    if (songPlayerData.selection.trackSelectionLength > remainingTracks)
+    {
+        songPlayerData.selection.trackSelectionLength = remainingTracks;
+    }
+    if (songPlayerData.selection.trackSelectionLength == 0)
+    {
+        songPlayerData.selection.trackSelectionLength = 1;
+    }
+
     display.setControlData(songPlayerControl, &songPlayerData);
+}
+
+void cSongEditor::onMaxTracksChanged(uint8_t maxTracks)
+{
+    songPlayerData.normalTracksCount = getProjectActiveSampleTracks();
+    songPlayerData.midiTracksCount = getProjectActiveMidiTracks();
+
+    if (songPlayerData.selection.startTrack >= maxTracks)
+    {
+        songPlayerData.selection.startTrack = maxTracks - 1;
+    }
+    const uint8_t remainingTracks = maxTracks - songPlayerData.selection.startTrack;
+    if (songPlayerData.selection.trackSelectionLength > remainingTracks)
+    {
+        songPlayerData.selection.trackSelectionLength = remainingTracks;
+    }
+    if (songPlayerData.selection.trackSelectionLength == 0)
+    {
+        songPlayerData.selection.trackSelectionLength = 1;
+    }
+
+    if (isSomethingCopied &&
+        (copyCurrentData.startTrack + copyCurrentData.trackSelectionLength > maxTracks))
+    {
+        isSomethingCopied = 0;
+        copyCurrentData.patternSelectionLength = 0;
+    }
+
+    if (songPlayerData.progress.trackPreview < kAllTracks &&
+        songPlayerData.progress.trackPreview >= maxTracks)
+    {
+        songPlayerData.progress.trackPreview = 255;
+    }
 }
 
 void cSongEditor::refreshPatternsList()
@@ -1409,6 +1485,7 @@ static void functPads(uint8_t pad, uint8_t state, int16_t)
     }
 
     bool isBeatSlice =
+      mtProject.values.lastUsedInstrument < kSampleInstrumentsCount &&
       mtProject.instrument[mtProject.values.lastUsedInstrument].playMode == playModeBeatSlice;
     if (state == buttonPress)
     {
@@ -1666,7 +1743,9 @@ void cSongEditor::walkOnSongPlayer(player_direction_t dir)
 
                 if ((currSelDirection & selDirRight) || (currSelDirection == 0))
                 {
-                    if (songPlayerData.selection.trackSelectionLength < allTracksCount)
+                    if (songPlayerData.selection.startTrack +
+                          songPlayerData.selection.trackSelectionLength <
+                        allTracksCount)
                     {
                         songPlayerData.selection.trackSelectionLength++;
                     }
@@ -1845,6 +1924,12 @@ static void functPaste()
     }
     else if (SE->selectedPlace == 1)
     {
+        // Until the first copy the copied block is empty: no source, no progress to show.
+        if (SE->copyCurrentData.patternSelectionLength == 0)
+        {
+            return;
+        }
+
         SE->selectSongPosition(SE->selectedSongPosition);
 
         SE->currentCopyElement = 0;
@@ -1905,7 +1990,7 @@ static void functInsert()
         switch (SE->selectedPlace)
         {
             case 0: SE->walkOnSongPlayer(playerHome); break;
-            case 1: SE->changeSongPositionSelection(-300); break;
+            case 1: SE->goToSongTop(); break;
         }
     }
 }

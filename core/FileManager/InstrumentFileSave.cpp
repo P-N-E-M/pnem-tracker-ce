@@ -1,7 +1,8 @@
-// PNEM CE: Save instrument and Build kit (see InstrumentFileSave.h).
+// PNEM CE: Build kit (see InstrumentFileSave.h).
 
 #include "InstrumentFileSave.h"
 
+#include "VoiceStreamManager.h"
 #include "fileManager.h"
 #include "fileManagerDefs.h"
 #include "fileTransfer.h"
@@ -23,24 +24,7 @@ const char* withoutRoot(const char* path)
 }
 } // namespace
 
-// Where an instrument's sample data is: the workspace instrument file, or the project's when the
-// workspace one holds only the settings (as the Tracker itself resolves it when loading)
-bool InstrumentFileSave::sourceOf(int instrument, char* path, uint32_t& dataOffset) const
-{
-    snprintf(path, PATCH_SIZE, cWorkspaceInstrumentFileFormatNew, instrument + 1);
-    dataOffset = sizeof(strInstrumentFile);
-    if (fileSystem->exists(path) && fileSystem->getFileSize(path) > sizeof(strInstrumentFile) &&
-        newFileManager.getPtiFileDataOffset(path, dataOffset))
-    {
-        return fileSystem->getFileSize(path) > dataOffset;
-    }
-    dataOffset = sizeof(strInstrumentFile);
-    return newFileManager.resolveProjectInstrumentPtiPath(instrument, path, PATCH_SIZE) &&
-           newFileManager.getPtiFileDataOffset(path, dataOffset) &&
-           fileSystem->getFileSize(path) > dataOffset;
-}
-
-// The file being written is a file an instrument is kept in (FAT doesn't mind case)
+// The file being written is a file an instrument streams from (FAT doesn't mind case)
 bool InstrumentFileSave::isOwnSource(const char* path) const
 {
     return strcasecmp(withoutRoot(path), withoutRoot(destPath)) == 0;
@@ -62,36 +46,6 @@ void InstrumentFileSave::nameAfterFile(strInstrument& instrument) const
     }
     memcpy(instrument.sample.file_name, base, nameLen);
     instrument.sample.file_name[nameLen] = 0;
-}
-
-bool InstrumentFileSave::start(int instrumentIdx, const char* path)
-{
-    if (newFileManager.getStatus() != fmIdle || newFileManager.getCurrentOperation() != fmNoOperation)
-    {
-        return false;
-    }
-    if (instrumentIdx < 0 || instrumentIdx >= kSampleInstrumentsCount ||
-        !mtProject.instrument[instrumentIdx].isActive || strlen(path) >= sizeof(destPath))
-    {
-        return false;
-    }
-    idx = instrumentIdx;
-    strcpy(destPath, path);
-    if (!sourceOf(idx, sourcePath, sourceDataOffset) || isOwnSource(sourcePath))
-    {
-        return false; // no sample data, or the file the instrument is kept in itself
-    }
-    dataBytes = fileSystem->getFileSize(sourcePath) - sourceDataOffset;
-
-    // The settings as they are now, under the name the file gets
-    strInstrument instrument;
-    memcpy(&instrument, &mtProject.instrument[idx], sizeof(instrument));
-    nameAfterFile(instrument);
-    newFileManager.writeInstrumentToFileStruct(&instrument, &header);
-
-    kit = false;
-    begin(1, dataBytes);
-    return true;
 }
 
 bool InstrumentFileSave::startKit(int first, int last, const char* path)
@@ -117,27 +71,30 @@ bool InstrumentFileSave::startKit(int first, int last, const char* path)
         {
             continue;
         }
-        char source[PATCH_SIZE];
-        uint32_t offset;
+        const strSampleMemory& memory = mtProject.sampleMemory[i];
         const uint32_t frames = instrument.sample.length;
-        if (partCount >= kMaxParts || frames == 0 || !sourceOf(i, source, offset) || isOwnSource(source))
+        if (partCount >= kMaxParts || frames == 0)
         {
             return false;
         }
-        const uint32_t bytes = fileSystem->getFileSize(source) - offset;
         Part& part = parts[partCount++];
         part.slot = (uint8_t)i;
-        if (bytes >= frames * 4)
+        part.streamed = memory.isStreamed;
+        part.stereo = newFileManager.isInstrumentStereo(i);
+        if (part.streamed)
         {
-            part.stereo = true;
+            const char* stream = voiceStreamManager.getInstrumentStreamPath(i);
+            if (stream == nullptr || stream[0] == 0 || isOwnSource(stream) || !fileSystem->exists(stream) ||
+                fileSystem->getFileSize(stream) <
+                  memory.fileDataOffset + frames * sizeof(int16_t) * (part.stereo ? 2 : 1))
+            {
+                return false; // no file, the kit's own path, or less in it than the instrument says
+            }
         }
-        else if (bytes >= frames * 2)
+        else if (memory.address[strSampleMemory::kLeft] == nullptr ||
+                 (part.stereo && memory.address[strSampleMemory::kRight] == nullptr))
         {
-            part.stereo = false;
-        }
-        else
-        {
-            return false; // the file doesn't hold the sample the instrument says it has
+            return false;
         }
         uint32_t from = (uint32_t)((uint64_t)instrument.startPoint * frames / MAX_16BIT);
         uint32_t to = (uint32_t)((uint64_t)instrument.endPoint * frames / MAX_16BIT);
@@ -150,7 +107,6 @@ bool InstrumentFileSave::startKit(int first, int last, const char* path)
             from = 0;
             to = frames;
         }
-        part.fileFrames = frames;
         part.firstFrame = from;
         part.frames = to - from;
         stereoOut = stereoOut || part.stereo;
@@ -193,7 +149,6 @@ bool InstrumentFileSave::startKit(int first, int last, const char* path)
     nameAfterFile(instrument);
     newFileManager.writeInstrumentToFileStruct(&instrument, &header);
 
-    kit = true;
     const uint8_t channels = stereoOut ? 2 : 1;
     begin(channels * (2 * partCount - 1), total * sizeof(int16_t) * channels);
     return true;
@@ -217,36 +172,43 @@ void InstrumentFileSave::begin(uint16_t pieces, uint32_t bytes)
     newFileManager.setCurrentOperation(fmSaveInstrumentToFile);
 }
 
-// The next piece: an instrument's data; for a kit, per channel, a part (a mono one's data in both
-// channels) or the silence after it
+// The next piece, per channel: a part (a mono one's data in both channels) or the silence after it
 bool InstrumentFileSave::startPiece()
 {
-    if (!kit)
-    {
-        pieceIsGap = false;
-        pieceSourceOffset = sourceDataOffset;
-        pieceBytes = dataBytes;
-        return true;
-    }
     const uint16_t perChannel = 2 * partCount - 1;
     const uint16_t channel = piece / perChannel;
     const uint16_t inChannel = piece % perChannel;
     if (inChannel % 2 == 1)
     {
-        pieceIsGap = true;
+        pieceSource = Source::silence;
         pieceBytes = gapFrames * sizeof(int16_t);
         return true;
     }
     const Part& part = parts[inChannel / 2];
-    uint32_t offset;
-    if (!sourceOf(part.slot, sourcePath, offset))
+    const strSampleMemory& memory = mtProject.sampleMemory[part.slot];
+    const bool right = channel == 1 && part.stereo;
+    pieceBytes = part.frames * sizeof(int16_t);
+    if (part.streamed)
+    {
+        const char* stream = voiceStreamManager.getInstrumentStreamPath(part.slot);
+        if (stream == nullptr || strlen(stream) >= sizeof(sourcePath))
+        {
+            return false;
+        }
+        strcpy(sourcePath, stream);
+        pieceSource = Source::file;
+        pieceSourceOffset = memory.fileDataOffset +
+                            (right ? mtProject.instrument[part.slot].sample.length * sizeof(int16_t) : 0) +
+                            part.firstFrame * sizeof(int16_t);
+        return true;
+    }
+    const int16_t* data = memory.address[right ? strSampleMemory::kRight : strSampleMemory::kLeft];
+    if (data == nullptr)
     {
         return false;
     }
-    pieceIsGap = false;
-    pieceSourceOffset = offset + (channel == 1 && part.stereo ? part.fileFrames * sizeof(int16_t) : 0) +
-                        part.firstFrame * sizeof(int16_t);
-    pieceBytes = part.frames * sizeof(int16_t);
+    pieceSource = Source::memory;
+    pieceMemory = reinterpret_cast<const uint8_t*>(data + part.firstFrame);
     return true;
 }
 
@@ -280,11 +242,22 @@ void InstrumentFileSave::update()
                 }
                 pieceStarted = true;
             }
-            const uint8_t status =
-              pieceIsGap ? fileTransfer.saveSampleRawDataToFile(
-                             const_cast<uint8_t*>(kSilence), pieceBytes, destPath, destOffset)
-                         : fileTransfer.copyRawDataBetweenFiles(
-                             sourcePath, pieceSourceOffset, destPath, destOffset, pieceBytes);
+            uint8_t status;
+            switch (pieceSource)
+            {
+                case Source::silence:
+                    status = fileTransfer.saveSampleRawDataToFile(
+                      const_cast<uint8_t*>(kSilence), pieceBytes, destPath, destOffset);
+                    break;
+                case Source::memory:
+                    status = fileTransfer.saveSampleRawDataToFile(
+                      const_cast<uint8_t*>(pieceMemory), pieceBytes, destPath, destOffset);
+                    break;
+                default:
+                    status = fileTransfer.copyRawDataBetweenFiles(
+                      sourcePath, pieceSourceOffset, destPath, destOffset, pieceBytes);
+                    break;
+            }
             if (status == fileTransferEnd)
             {
                 destOffset += pieceBytes;
