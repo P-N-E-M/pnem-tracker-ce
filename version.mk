@@ -1,5 +1,5 @@
 # Polyend Tracker Community Edition (CE) Centralized Version Configuration
-# PNEM: this fork builds as the PNEM edition (Config shows "1.0.0 PNEM").
+# PNEM: this fork builds as the PNEM edition (Config shows "1.1.1 PNEM").
 
 EDITION_NAME := PNEM
 VER_ROOT_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
