@@ -100,7 +100,8 @@ void cSamplePlayback::update()
 {
     refreshLiveParams();
 
-    if (refreshSpectrum)
+    // A MIDI or synth instrument has no waveform; the request waits for a sample instrument.
+    if (refreshSpectrum && mtProject.values.lastUsedInstrument < kSampleInstrumentsCount)
     {
         strSampleMemory* editorSampleMemory =
           &mtProject.sampleMemory[mtProject.values.lastUsedInstrument];
@@ -151,6 +152,12 @@ void cSamplePlayback::update()
         {
             voiceStreamManager.refreshInstrumentSliceCache(mtProject.values.lastUsedInstrument);
         }
+        // The selection could still be moved among the old slices while detection ran.
+        if (editorInstrument->selectedSlice >= editorInstrument->sliceNumber)
+        {
+            editorInstrument->selectedSlice =
+              (editorInstrument->sliceNumber > 0) ? editorInstrument->sliceNumber - 1 : 0;
+        }
         refreshSlicePoints = 1;
         if (!sliceScreenMode2)
         {
@@ -188,6 +195,12 @@ void cSamplePlayback::start(uint32_t options)
 
     loadedInstrumentType = mtSampleTypeWaveFile;
 
+    if (mtProject.values.lastUsedInstrument >= kSampleInstrumentsCount ||
+        mtProject.values.lastUsedInstrument != displayedInstrument)
+    {
+        clearDisplayedTrack();
+    }
+
     //--------------------------------------------------------------------
     if (mtProject.values.lastUsedInstrument < kSampleInstrumentsCount)
     {
@@ -214,6 +227,11 @@ void cSamplePlayback::start(uint32_t options)
             // wykrywanie czy wczytywany inny niz poprzednio/nowy sampel
             //--------------------------------------------------------------------
 
+            // PNEM: Loop crossfade: not for a streamed sample; Loop End instead
+            if (selectedPlace == kPlaceCrossfade && !crossfadeAvailable())
+            {
+                selectedPlace = 3;
+            }
             points.selected = (selectedPlace >= 1 && selectedPlace <= 4) ? selectedPlace : 0;
 
             slicePoints.selected = 0;
@@ -340,6 +358,7 @@ void cSamplePlayback::stop()
         mtPopups.toggleNoteKeyboardPopup();
     }
 
+    clearDisplayedTrack();
     sequencer.stopManualNotes();
     sequencer.setMidiInVoiceMode(Sequencer::midiInVoiceMode_default);
     moduleRefresh = 0;
@@ -490,6 +509,17 @@ void cSamplePlayback::refreshLiveParams()
         return;
     }
 
+    if (mtProject.values.lastUsedInstrument >= kSampleInstrumentsCount ||
+        mtProject.values.lastUsedInstrument != displayedInstrument)
+    {
+        clearDisplayedTrack();
+        if (mtPopups.getStepPopupState() == stepPopupNone)
+        {
+            refreshSpectrumProgress = 1;
+        }
+        return;
+    }
+
     calcPlayProgressValue();
 
     refreshGranularAutomation();
@@ -568,6 +598,26 @@ void cSamplePlayback::cancelPopups()
     }
 }
 
+void cSamplePlayback::clearDisplayedTrack()
+{
+    if (displayedTrack != kNoTrack)
+    {
+        instrumentPlayer[displayedTrack].clearTrackIsDisplayed();
+        instrumentPlayer[displayedTrack].clearEndDisplayTrackFlag();
+        displayedTrack = kNoTrack;
+    }
+
+    displayedInstrument = kNoInstrument;
+    playProgressValue = 0;
+    playProgressInSpectrum = 0;
+    refreshSpectrumProgress = 0;
+
+    if (progressCursor >= 0)
+    {
+        display.setControlValue(progressCursor, 0);
+    }
+}
+
 void cSamplePlayback::onEndTrackDisplay()
 {
     instrumentPlayer[displayedTrack].clearTrackIsDisplayed();
@@ -599,23 +649,37 @@ void cSamplePlayback::onEndTrackDisplay()
     }
 
     displayedTrack = kNoTrack;
+    displayedInstrument = kNoInstrument;
 }
 
 void cSamplePlayback::noteOnHandle(uint8_t channel, uint8_t note, uint8_t velocity, int16_t source)
 {
     sequencer.handleNoteOn(channel, note, velocity, source);
 
+    if (mtProject.values.lastUsedInstrument >= kSampleInstrumentsCount)
+    {
+        return;
+    }
+
+    if (displayedTrack != kNoTrack && displayedInstrument != mtProject.values.lastUsedInstrument)
+    {
+        clearDisplayedTrack();
+    }
+
     if (displayedTrack == engine.getLastUsedVoice())
     {
         instrumentPlayer[displayedTrack].setTrackIsDisplayed();
         instrumentPlayer[displayedTrack].clearEndDisplayTrackFlag();
+        displayedInstrument = mtProject.values.lastUsedInstrument;
         // akcja ustawia sie w audio engine - sequencer jej nie clearuje a tu tak - wiec seq gasi
         // progres a druga nuta na tym samym vocie z pada/midi nie
     }
-    else if (displayedTrack == -1)
+    else if (displayedTrack == kNoTrack)
     {
         displayedTrack = engine.getLastUsedVoice();
         instrumentPlayer[displayedTrack].setTrackIsDisplayed();
+        instrumentPlayer[displayedTrack].clearEndDisplayTrackFlag();
+        displayedInstrument = mtProject.values.lastUsedInstrument;
     }
 }
 
@@ -661,7 +725,8 @@ static void functMiniMiddle(uint8_t state)
     // Hold is set to button function with Press state . We have to handle it by rejecting
     // repetitive states if we don't want hold.
 
-    if (mtProject.instrument[mtProject.values.lastUsedInstrument].playMode == playModeBeatSlice)
+    if (mtProject.values.lastUsedInstrument < kSampleInstrumentsCount &&
+        mtProject.instrument[mtProject.values.lastUsedInstrument].playMode == playModeBeatSlice)
     {
         int note = mtProject.instrument[mtProject.values.lastUsedInstrument].selectedSlice +
                    FIRST_BEAT_SLICE_NOTE;
@@ -687,6 +752,7 @@ static void functPads(uint8_t pad, uint8_t state, int16_t velo)
     (void)velo;
 
     bool isBeatSlice =
+      mtProject.values.lastUsedInstrument < kSampleInstrumentsCount &&
       mtProject.instrument[mtProject.values.lastUsedInstrument].playMode == playModeBeatSlice;
 
     if (state == buttonPress)
@@ -1860,6 +1926,12 @@ static void changePlayModeSelection(int16_t value)
         //*******************************wavetable window size moze byc tylko potęgą 2
         // Jezeli length nie jest potega 2 trzeba go zrownac do najwiekszej mozliwej potegi 2
         uint16_t localMask = 2048;
+        // A size above the largest window, as a damaged or foreign instrument file can
+        // hold, may have no bit that the mask reaches, and the loop below would not end.
+        if (SP->editorInstrument->sample.wavetable_window_size > localMask)
+        {
+            SP->editorInstrument->sample.wavetable_window_size = localMask;
+        }
         while (!(SP->editorInstrument->sample.wavetable_window_size & localMask))
         {
             if ((SP->editorInstrument->sample.wavetable_window_size == 0))
@@ -2721,6 +2793,10 @@ void cSamplePlayback::setDefault(uint8_t pos)
         case 5: setDefaultZoom(); break;
         case 6: break;
         case kPlaceCrossfade:
+            if (!crossfadeAvailable())
+            {
+                break;
+            }
             editorInstrument->setLoopCrossfadeMs(0);
             newFileManager.setInstrumentStructChanged(mtProject.values.lastUsedInstrument);
             showCrossfadeValue();
@@ -3318,7 +3394,6 @@ void cSamplePlayback::onControlChangeReceive(int param, int value)
         editorInstrument = &mtProject.instrument[mtProject.values.lastUsedInstrument];
     }
 
-    editorInstrument = &mtProject.instrument[mtProject.values.lastUsedInstrument];
     changeControlChangeParam((ParamsCC)param, getControlChangeDelta((ParamsCC)param, value));
 }
 
@@ -3565,6 +3640,11 @@ static bool loopPageStep(int8_t direction)
         }
     }
     int8_t next = at < 0 ? 0 : at + direction;
+    // a streamed sample's Crossfade is skipped
+    if (next >= 0 && next <= 3 && places[next] == cSamplePlayback::kPlaceCrossfade && !SP->crossfadeAvailable())
+    {
+        next += direction;
+    }
     if (next < 0 || next > 3)
     {
         return true;
@@ -3575,6 +3655,10 @@ static bool loopPageStep(int8_t direction)
 
 static void selectLoopCrossfade()
 {
+    if (!SP->crossfadeAvailable())
+    {
+        return; // a streamed sample loops without one
+    }
     SP->cancelMultiFrame();
     SP->clearAllNodes();
     SP->points.selected = 0;
@@ -3586,6 +3670,10 @@ static void selectLoopCrossfade()
 // The encoder, Up / Down: 1 ms steps below 0.1 s, 10 ms below 1 s, 100 ms above.
 static void modLoopCrossfade(int16_t value)
 {
+    if (!SP->crossfadeAvailable())
+    {
+        return;
+    }
     int32_t ms = SP->editorInstrument->loopCrossfadeMs();
     const int32_t steps = value < 0 ? -(int32_t)value : (int32_t)value;
     for (int32_t i = 0; i < steps && i < 200; i++) // 200 steps cover the whole range

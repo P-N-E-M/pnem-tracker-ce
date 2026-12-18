@@ -80,7 +80,8 @@ bool listFrame(uint8_t* first, uint8_t* last);
 
 // The repeat signs, two glyphs each in the 17 px bold font (handle 4): "|:" while the song
 // heads for the block, "|: :|" while it loops. patchFont draws them over four glyphs no
-// screen uses (^ ` { }); a font with other metrics is left alone.
+// screen uses (^ ` { }), in CE's built-in font and in the fonts from the card; a font whose
+// cells can't hold them is left alone.
 constexpr char kArmedSign[] = "^`";
 constexpr char kLoopSign[] = "{}";
 constexpr uint8_t kSignFontIndex = 3; // fonts[3], handle 4

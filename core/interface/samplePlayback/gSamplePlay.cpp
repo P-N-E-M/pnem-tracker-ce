@@ -73,7 +73,9 @@ void cSamplePlayback::initDisplayControls()
     bgLabel = display.createControl<cBgLabel>(&prop2);
 
     playModeList.linesCount = 8;
-    playModeList.start = editorInstrument->playMode;
+    // start() picks the instrument, and it runs after this on the first visit to the screen.
+    // showPlayModeList() sets the real position before the list is drawn.
+    playModeList.start = (editorInstrument != nullptr) ? editorInstrument->playMode : 0;
     playModeList.length = playModeCount;
     playModeList.data = playModeNames;
     prop.x = (800 / 8) * 6 + 1;
@@ -155,6 +157,8 @@ void cSamplePlayback::showDefaultScreen()
 
     display.setControlColors(label[0], display.getTheme().activeLabelsColors);
     display.setControlColors(label[1], display.getTheme().activeLabelsColors);
+    // PNEM: Loop crossfade greys this button for a streamed sample; its colour back
+    display.setControlColors(label[2], display.getTheme().activeLabelsColors);
 
     for (uint8_t i = 0; i < 7; i++)
     {
@@ -740,9 +744,10 @@ void cSamplePlayback::showGranularPositionValue()
     uint32_t effectiveGrainLength =
       (currentEnvelopeGranLen > 0) ? currentEnvelopeGranLen
                                    : static_cast<uint32_t>(editorInstrument->granular.grainLength);
+    // An empty instrument has no sample to measure the grain against.
+    uint32_t sampleLength = editorInstrument->sample.length;
     uint16_t granularDisplayedLength =
-      ((uint32_t)(effectiveGrainLength * 600)) /
-      editorInstrument->sample.length;
+      sampleLength > 0 ? ((uint32_t)(effectiveGrainLength * 600)) / sampleLength : 0;
 
     granularPositionInSpectrum = currentEnvelopeGranPos * (600.0 / MAX_16BIT);
 
@@ -898,8 +903,29 @@ void cSamplePlayback::showPlaceValue(uint8_t place, const char* text)
     display.refreshControl(l);
 }
 
+bool cSamplePlayback::crossfadeAvailable() const
+{
+    if (editorInstrument == nullptr)
+    {
+        return false;
+    }
+    const int idx = editorInstrument - mtProject.instrument;
+    return idx < 0 || idx >= kSampleInstrumentsCount || !mtProject.sampleMemory[idx].isStreamed;
+}
+
 void cSamplePlayback::showCrossfadeValue()
 {
+    const hControl l = labelOfPlace(kPlaceCrossfade);
+    if (l >= 0)
+    {
+        display.setControlColors(l, crossfadeAvailable() ? display.getTheme().activeLabelsColors
+                                                         : display.getTheme().inactiveLabelsColors);
+    }
+    if (!crossfadeAvailable())
+    {
+        showPlaceValue(kPlaceCrossfade, "[S]"); // streamed, as the Sample Loader marks it
+        return;
+    }
     const uint16_t ms = editorInstrument->loopCrossfadeMs();
     snprintf(crossfadeValueText, sizeof(crossfadeValueText), "%u.%03us", ms / 1000u, ms % 1000u);
     showPlaceValue(kPlaceCrossfade, crossfadeValueText);

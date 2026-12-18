@@ -11,6 +11,8 @@
 
 #include "performanceEngine.h"
 
+#include <utility>
+
 void saveProjectPerformanceValues()
 {
     newFileManager.setProjectStructChanged();
@@ -167,6 +169,11 @@ int16_t cPerformEngine::topRowValue(uint8_t fxId) const
 
 void cPerformEngine::toggleTrackState(uint8_t track)
 {
+    if (track >= getProjectMaxTracks())
+    {
+        return;
+    }
+
     tracksPerformanceState[track] = !tracksPerformanceState[track];
 
     if (tracksPerformanceState[track] == 0)
@@ -179,6 +186,21 @@ void cPerformEngine::toggleTrackState(uint8_t track)
     else
     {
         loadAllSlotsFxOnTrack(track);
+    }
+}
+
+void cPerformEngine::disarmHiddenTracks(uint8_t maxTracks)
+{
+    for (uint8_t track = maxTracks; track < kPerformanceTracks; track++)
+    {
+        if (tracksPerformanceState[track] != 0)
+        {
+            tracksPerformanceState[track] = 0;
+            for (uint8_t fx = 0; fx < fxCount; fx++)
+            {
+                resetFxOnTrack(fx, track);
+            }
+        }
     }
 }
 
@@ -407,6 +429,13 @@ void cPerformEngine::loadSlotFxValues(uint8_t slot)
         return;
     }
 
+    // Row 4 marks a slot driven by MIDI CC. It has no stored value to load: the value in
+    // use came from the controller.
+    if (slotToRow[slot] >= 4)
+    {
+        return;
+    }
+
     slotsTempValues[slot] = *(slotRowToValue + (slot * 4) + slotToRow[slot]);
 
     int fxIdx = slotToFx[slot];
@@ -422,7 +451,8 @@ void cPerformEngine::loadSlotFxValues(uint8_t slot)
     }
     else
     {
-        for (uint8_t track = 0; track < kPerformanceTracks; track++)
+        const uint8_t maxTracks = getProjectMaxTracks();
+        for (uint8_t track = 0; track < maxTracks; track++)
         {
             if (tracksPerformanceState[track] == 1)
             {
@@ -458,7 +488,8 @@ void cPerformEngine::loadCCValuesOnAffectedTracks(uint8_t slot)
     }
     else
     {
-        for (uint8_t track = 0; track < kPerformanceTracks; track++)
+        const uint8_t maxTracks = getProjectMaxTracks();
+        for (uint8_t track = 0; track < maxTracks; track++)
         {
             if (tracksPerformanceState[track] == 1)
             {
@@ -540,8 +571,10 @@ void cPerformEngine::changeSlotFxValue(uint8_t slot, int16_t value)
     else
         slotsTempValues[slot] += value;
 
-    // PNEM: also the top row when it has a value of its own
-    if (editState && (slotToRow[slot] > 0 || topRowIsValue(slot))) // zapis jesli edit mode, tylko jesli nie pierwszy wiersz
+    // The CC row (4) has no place in the table of saved values.
+    // PNEM: the top row is saved too when it has a value of its own (MIDI CC rest value)
+    bool rowIsSaved = (slotToRow[slot] > 0 || topRowIsValue(slot)) && slotToRow[slot] < 4;
+    if (editState && rowIsSaved) // zapis jesli edit mode, tylko jesli nie pierwszy wiersz
     {
         *(slotRowToValue + (slot * 4) + slotToRow[slot]) = slotsTempValues[slot];
         if (sourceDataSaveFunct != nullptr)
@@ -556,7 +589,8 @@ void cPerformEngine::changeSlotFxValue(uint8_t slot, int16_t value)
     else
     {
         // przeladowanie efektu z nowa wartoscia
-        for (uint8_t track = 0; track < kPerformanceTracks; track++)
+        const uint8_t maxTracks = getProjectMaxTracks();
+        for (uint8_t track = 0; track < maxTracks; track++)
         {
             if (tracksPerformanceState[track])
                 loadFxValuesOnTrack(slot, track);
@@ -646,6 +680,12 @@ void cPerformEngine::swapSlotFx(uint8_t slotFrom, uint8_t slotTo)
         writeScenes(slotTo, scenesFrom);
     if (sceneTo)
         writeScenes(slotFrom, scenesTo);
+    // The selected row, the value in use and the CC state belong to the FX and move with
+    // it. Left behind, they would be applied to the other FX, whose range can be different.
+    std::swap(slotToRow[slotTo], slotToRow[slotFrom]);
+    std::swap(slotsTempValues[slotTo], slotsTempValues[slotFrom]);
+    std::swap(slotToActiveCC[slotTo], slotToActiveCC[slotFrom]);
+    std::swap(slotToCCValue[slotTo], slotToCCValue[slotFrom]);
 
     if (sourceDataSaveFunct != nullptr)
         sourceDataSaveFunct();

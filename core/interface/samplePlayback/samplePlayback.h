@@ -32,6 +32,7 @@ class cSamplePlayback : public ModuleBase
     };
 
     static constexpr int kNoTrack = -1;
+    static constexpr int kNoInstrument = -1;
 
     virtual void update();
     virtual void start(uint32_t options);
@@ -92,6 +93,7 @@ class cSamplePlayback : public ModuleBase
     void showSlicesPlayThruValue();
 
     void onEndTrackDisplay();
+    void clearDisplayedTrack();
 
     void noteOnHandle(uint8_t channel, uint8_t note, uint8_t velocity, int16_t source);
     void noteOffHandle(uint8_t channel, uint8_t note, uint8_t velocity, int16_t source);
@@ -181,7 +183,8 @@ class cSamplePlayback : public ModuleBase
     elapsedMicros refreshPlayProgressValue = 0;
     float playPitch = 1.0;
     bool sliceScreenMode2;
-    int8_t displayedTrack = -1;
+    int8_t displayedTrack = kNoTrack;
+    int16_t displayedInstrument = kNoInstrument;
 
     strInstrument* editorInstrument = nullptr;
     uint32_t lastSampleLength = 0xFFFFFFFF;
@@ -272,6 +275,9 @@ class cSamplePlayback : public ModuleBase
     static constexpr uint8_t kPlaceCrossfade = 7;
     bool loopScreenMode2 = false;
     bool loopPagesActive() const;
+    // False for a streamed sample: its frames across the seam aren't in memory, so it loops
+    // without a crossfade. Crossfade is then grey and can't be selected; its value is kept.
+    bool crossfadeAvailable() const;
     int8_t buttonOfPlace(uint8_t place) const; // -1: not on the page shown
     int8_t placeOfButton(uint8_t button) const; // -1: a blank button
     hControl labelOfPlace(uint8_t place) const; // -1: not on the page shown

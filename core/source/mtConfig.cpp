@@ -166,6 +166,7 @@ void readConfig()
     else // normalny odczyt configu w nowej wersji
     {
         uint16_t offsetToRead, sizeToRead, sizeFromEeprom;
+        uint16_t pnemGeneralSize = sizeof(mtConfig.general); // PNEM: the general block as saved
 
         uint16_t configMinSize = mtConfig.header.totalSize < sizeof(mtConfig)
                                    ? mtConfig.header.totalSize
@@ -185,6 +186,8 @@ void readConfig()
 
             // odczyt
             configManager->readData(offsetToRead, eepromStructsPtr[i], sizeToRead);
+            if (eepromStructsPtr[i] == (uint8_t*)&mtConfig.general)
+                pnemGeneralSize = sizeFromEeprom;
 
             // nadanie aktulanej wielkosci podstruktury - to jest przy zapisie
             // memcpy(eepromStructsPtr[i], &eepromStructsSizes[i], 2);
@@ -196,6 +199,16 @@ void readConfig()
             {
                 break;
             }
+        }
+
+        // PNEM: a general block from CE 1.0 or PNEMv3 (18 bytes) has the PNEM options at
+        // offset 17, where CE 1.1 keeps noteDisplayMode; CE 1.0 left that byte 0
+        if (pnemGeneralSize == 18)
+        {
+            mtConfig.general.pnemOptionsOn = mtConfig.general.noteDisplayMode;
+            mtConfig.general.noteDisplayMode = NoteDisplayMode::kNoteDisplayModeDefault;
+            mtConfig.general.confirmFileDelete = 1;
+            saveConfigAtEnd = true;
         }
 
         // napraw zawartosc
@@ -329,6 +342,16 @@ void checkConfig()
         mtConfig.midi.ccInChannel = 0;
     }
 
+    if (mtConfig.midi.programChangeInMode > 3)
+    {
+        mtConfig.midi.programChangeInMode = 0;
+    }
+
+    if (mtConfig.midi.programChangeInChannel > 16)
+    {
+        mtConfig.midi.programChangeInChannel = 0;
+    }
+
     if (mtConfig.midi.middleC > 3)
     {
         mtConfig.midi.middleC = 2;
@@ -421,10 +444,13 @@ void checkConfig()
     if (mtConfig.general.patternInfo > 2)
         mtConfig.general.patternInfo = 0;
 
-    if (mtConfig.general.lineInOutType > 2)
-    {
-        mtConfig.general.lineInOutType = 0;
-    }
+    if (mtConfig.general.noteDisplayMode >= NoteDisplayMode::kNoteDisplayModeCount)
+        mtConfig.general.noteDisplayMode = NoteDisplayMode::kNoteDisplayModeDefault;
+
+    if (mtConfig.general.confirmFileDelete > 2)
+        mtConfig.general.confirmFileDelete = 1;
+
+    mtConfig.general.lineInOutType = 0;
 
     if (mtConfig.general.theme >= ThemeManager::kMaxCustomThemes)
     {
@@ -531,6 +557,8 @@ void resetConfig()
     mtConfig.midi.ccInChannel = 0;
     mtConfig.midi.middleC = 2;
     mtConfig.midi.slaveClockComp = kExternalClockCompDefaultVal;
+    mtConfig.midi.programChangeInMode = 0;
+    mtConfig.midi.programChangeInChannel = 0;
 
     // values ----------------------------------------
     mtConfig.values.padsLightBack = PADS_LIGHT_BACK_DEFAULT;
@@ -568,6 +596,8 @@ void resetConfig()
     mtConfig.general.lineInOutType = 0;
     mtConfig.general.previewVolume = PREVIEW_VOLUME_DEFAULT;
     mtConfig.general.recThreshold = recThreshold_default;
+    mtConfig.general.noteDisplayMode = NoteDisplayMode::kNoteDisplayModeDefault;
+    mtConfig.general.confirmFileDelete = 1;
     mtConfig.general.pnemOptionsOn = 0; // PNEM: options in Config > General, all off
 
     // interface ----------------------------------------

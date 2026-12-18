@@ -119,7 +119,7 @@ void cSampleImporter::initDisplayControls()
     points.startPoint = 0;
     spectrum[0].init();
     spectrum[1].init();
-    memset(selectionTab, 0, sizeof(selectionTab));
+    memset(instrumentSelectionTab, 0, sizeof(instrumentSelectionTab));
 
     strControlProperties prop5;
     prop.x = 100;
@@ -479,11 +479,12 @@ void cSampleImporter::showRename()
     }
 }
 
-void cSampleImporter::showAddOrEnter()
+void cSampleImporter::showAddOrEnter(bool isShiftPressed)
 {
-    if (explorerNames != nullptr && *explorerNames[selectedFile] == '/')
+    if (isFolderRow(selectedFile))
     {
         display.setControlText(label[0], "Enter");
+        display.setControlValue(label[0], 0);
 
         if (selectedPlace == 0)
         {
@@ -496,8 +497,24 @@ void cSampleImporter::showAddOrEnter()
     }
     else
     {
-        display.setControlText(label[0], "Add");
-        display.setControlColors(label[0], display.getTheme().activeButtonLabelsColors);
+        if (isShiftPressed && selectionLength[listFiles] == 0)
+        {
+            display.setControlText(label[0], "Add to");
+            display.setControlText2(label[0], "Empty Slot");
+            display.setControlValue(label[0], 1);
+            display.setControlStyle2(label[0],
+                                     controlStyleCenterX | controlStyleCenterY | controlStyleFont3);
+        }
+        else
+        {
+            display.setControlText(label[0], "Add");
+            display.setControlValue(label[0], 0);
+        }
+
+        display.setControlColors(label[0],
+                                 isFileRow(selectedFile)
+                                   ? display.getTheme().activeButtonLabelsColors
+                                   : display.getTheme().inactiveButtonLabelsColors);
     }
 
     display.refreshControl(label[0]);
@@ -505,7 +522,7 @@ void cSampleImporter::showAddOrEnter()
 
 void cSampleImporter::addNextColorControl()
 {
-    if (explorerNames != nullptr && *explorerNames[selectedFile] != '/')
+    if (isFileRow(selectedFile))
     {
         display.setControlColors(label[1], display.getTheme().activeButtonLabelsColors);
     }
@@ -523,7 +540,7 @@ void cSampleImporter::previewColorControl()
 
     if (selectedPlace == 0)
     {
-        if (explorerNames != nullptr && *explorerNames[selectedFile] == '/')
+        if (!isFileRow(selectedFile))
         {
             colors = display.getTheme().inactiveButtonLabelsColors;
         }
@@ -593,7 +610,7 @@ void cSampleImporter::importColorControl()
 {
     const uint32_t* colors = display.getTheme().activeButtonLabelsColors;
 
-    if (explorerNames != nullptr && *explorerNames[selectedFile] == '/')
+    if (!isFileRow(selectedFile))
     {
         colors = display.getTheme().inactiveButtonLabelsColors;
     }
@@ -601,13 +618,9 @@ void cSampleImporter::importColorControl()
     {
         colors = display.getTheme().inactiveButtonLabelsColors;
     }
-    else
+    else if (hasFileExtension(explorerRowName(selectedFile), "pti"))
     {
-        char* fileName = explorerNames[selectedFile];
-        if (hasFileExtension(fileName, "pti"))
-        {
-            colors = display.getTheme().inactiveButtonLabelsColors;
-        }
+        colors = display.getTheme().inactiveButtonLabelsColors;
     }
 
     display.setControlColors(label[4], colors);
@@ -623,6 +636,9 @@ void cSampleImporter::showFileList()
 void cSampleImporter::rewindListToBeggining()
 {
     selectedFile = 0;
+    browserData().browserListPosition = 0;
+    explorerList.start = 0;
+    display.setControlData(explorerListControl, &explorerList);
     display.setControlValue(explorerListControl, selectedFile);
     display.refreshControl(explorerListControl);
 }
@@ -636,8 +652,8 @@ void cSampleImporter::moveInstrListToEnd()
 
 void cSampleImporter::setSelect()
 {
-    explorerList.selectTab = &selectionTab[listFiles][0];
-    instrumentList.selectTab = &selectionTab[listInstruments][0];
+    explorerList.selectTab = fileSelectionTab;
+    instrumentList.selectTab = instrumentSelectionTab;
 }
 
 void cSampleImporter::frameSelectMode(uint8_t place, uint8_t mode)
@@ -881,7 +897,7 @@ void cSampleImporter::showImportStartPointValue()
     float recTimeValue = importSampleSamplesCount / 44100.0;
     float localStartPoint = (recTimeValue * importStartPoint) / MAX_16BIT;
 
-    sprintf(startPointValueText, "%.3fs", localStartPoint);
+    snprintf(startPointValueText, sizeof(startPointValueText), "%.3fs", localStartPoint);
 
     display.setControlText2(label[1], startPointValueText);
     display.setControlShow(label[1]);
@@ -894,7 +910,7 @@ void cSampleImporter::showImportEndPointValue()
     float recTimeValue = importSampleSamplesCount / 44100.0;
     float localEndPoint = (recTimeValue * importEndPoint) / MAX_16BIT;
 
-    sprintf(endPointValueText, "%.3fs", localEndPoint);
+    snprintf(endPointValueText, sizeof(endPointValueText), "%.3fs", localEndPoint);
 
     display.setControlText2(label[2], endPointValueText);
     display.setControlShow(label[2]);
@@ -911,7 +927,7 @@ void cSampleImporter::showImportPreviewValue()
     if (playTimeValue >= (localEndPoint - 0.01))
         playTimeValue = localEndPoint;
 
-    sprintf(playTimeValueText, "%.3fs", playTimeValue);
+    snprintf(playTimeValueText, sizeof(playTimeValueText), "%.3fs", playTimeValue);
 
     display.setControlText2(label[0], playTimeValueText);
     display.setControlShow(label[0]);

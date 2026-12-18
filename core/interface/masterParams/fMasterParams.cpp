@@ -141,12 +141,33 @@ void changeMixerOnMidiCC(uint8_t cc_idx, uint8_t cc_value);
 
 static elapsedMillis refreshTimer;
 
+void cMasterParams::onMaxTracksChanged(uint8_t maxTracks)
+{
+    (void)maxTracks;
+    const uint8_t activeSampleTracks = getProjectActiveSampleTracks();
+
+    if (soloTrack >= static_cast<int8_t>(activeSampleTracks) && soloTrack < kSampleTracks)
+    {
+        soloTrack = -1;
+    }
+
+    for (uint8_t i = activeSampleTracks; i < kSampleTracks; i++)
+    {
+        trackIsEdited[i] = false;
+        ignoreMuteRelease[i] = false;
+    }
+
+    rebuildLimiterSidechainList();
+    engine.setLimiterSidechain(getEffectiveLimiterSidechain());
+}
+
 void cMasterParams::update()
 {
 
     if (displayType == displayMode::mixer && !keyboardManager.getState())
     {
-        for (uint8_t i = 0; i < 8; i++)
+        const uint8_t activeSampleTracks = getProjectActiveSampleTracks();
+        for (uint8_t i = 0; i < activeSampleTracks; i++)
         {
             calcTrackLevel(i);
         }
@@ -175,7 +196,8 @@ void cMasterParams::update()
 
     if (displayType == displayMode::mixer && !keyboardManager.getState())
     {
-        for (uint8_t i = 0; i < 8; i++)
+        const uint8_t activeSampleTracks = getProjectActiveSampleTracks();
+        for (uint8_t i = 0; i < activeSampleTracks; i++)
         {
             if (trackLevel[i].value != trackLevel[i].lastValue)
             {
@@ -483,7 +505,8 @@ static void functEncoder(int16_t value)
 
     if (MP->displayType == cMasterParams::displayMode::mixer)
     {
-        for (uint8_t track = 0; track < 8; track++)
+        const uint8_t activeSampleTracks = getProjectActiveSampleTracks();
+        for (uint8_t track = 0; track < activeSampleTracks; track++)
         {
             if (MP->trackIsEdited[track])
             {
@@ -736,7 +759,8 @@ static void functUp()
 
     if (MP->displayType == cMasterParams::displayMode::mixer)
     {
-        for (uint8_t track = 0; track < 8; track++)
+        const uint8_t activeSampleTracks = getProjectActiveSampleTracks();
+        for (uint8_t track = 0; track < activeSampleTracks; track++)
         {
             if (MP->trackIsEdited[track])
             {
@@ -854,7 +878,8 @@ static void functDown()
 
     if (MP->displayType == cMasterParams::displayMode::mixer)
     {
-        for (uint8_t track = 0; track < 8; track++)
+        const uint8_t activeSampleTracks = getProjectActiveSampleTracks();
+        for (uint8_t track = 0; track < activeSampleTracks; track++)
         {
             if (MP->trackIsEdited[track])
             {
@@ -971,7 +996,8 @@ static void functDelete()
 
     if (MP->displayType == cMasterParams::displayMode::mixer)
     {
-        for (uint8_t track = 0; track < 8; track++)
+        const uint8_t activeSampleTracks = getProjectActiveSampleTracks();
+        for (uint8_t track = 0; track < activeSampleTracks; track++)
         {
             if (MP->trackIsEdited[track])
             {
@@ -1173,7 +1199,9 @@ static void functSwitchModule(uint8_t button)
 
     if (MP->sourceModuleButton == interfaceButtonSampleRec)
     {
-        MP->eventFunct(eventSwitchModule, MP, &MP->sourceModuleButton, &button);
+        // The handler reads the options through a uint32_t pointer.
+        uint32_t option = button;
+        MP->eventFunct(eventSwitchModule, MP, &MP->sourceModuleButton, &option);
     }
     else
     {
@@ -1211,7 +1239,11 @@ void cMasterParams::switchScreen()
     }
     else if (displayType == cMasterParams::displayMode::mixer)
     {
-        switchToMidiMixer(); // PNEM: MIDI Mixer: 2/4 -> 3/4
+        // PNEM: MIDI Mixer: 2/4 -> 3/4, when the project has MIDI tracks (Max tracks 12 or 16)
+        if (getProjectActiveMidiTracks() > 0)
+            switchToMidiMixer();
+        else
+            switchToMixerDelayReverb();
     }
     else if (displayType == cMasterParams::displayMode::midiMixer)
     {
@@ -1228,7 +1260,10 @@ void cMasterParams::switchScreenBack()
     }
     else if (displayType == displayMode::mixerDelayReverb)
     {
-        switchToMidiMixer();
+        if (getProjectActiveMidiTracks() > 0)
+            switchToMidiMixer();
+        else
+            switchToMixer();
     }
     else if (displayType == displayMode::midiMixer)
     {
@@ -1259,7 +1294,10 @@ void cMasterParams::returnToScreen()
     }
     else if (displayTypeBeforeMasterPress == displayMode::midiMixer) // PNEM: MIDI Mixer
     {
-        switchToMidiMixer();
+        if (getProjectActiveMidiTracks() > 0)
+            switchToMidiMixer();
+        else
+            switchToMixer();
     }
     else if (displayTypeBeforeMasterPress == displayMode::masterValues)
     {
@@ -1601,13 +1639,17 @@ static void functSelectLimiterSidechain()
 {
     if (MP->selectedPlaceLimiter == 4) // zmienianie pozycji listy przyciskiem pod ekranem
     {
-        mtProject.values.limiterSidechain++;
-        if (mtProject.values.limiterSidechain > LIMITER_SIDECHAIN_MAX)
-            mtProject.values.limiterSidechain = LIMITER_SIDECHAIN_MIN;
+        if (MP->limiterSidechainVisibleCount > 0)
+        {
+            uint8_t visibleIdx =
+              MP->getLimiterSidechainVisibleIdx(MP->getEffectiveLimiterSidechain());
+            visibleIdx = (visibleIdx + 1) % MP->limiterSidechainVisibleCount;
+            mtProject.values.limiterSidechain = MP->limiterSidechainVisibleValues[visibleIdx];
 
-        engine.setLimiterSidechain(mtProject.values.limiterSidechain);
-        newFileManager.setProjectStructChanged();
-        MP->showLimiterSidechain();
+            engine.setLimiterSidechain(MP->getEffectiveLimiterSidechain());
+            newFileManager.setProjectStructChanged();
+            MP->showLimiterSidechain();
+        }
         return;
     }
 
@@ -1885,6 +1927,12 @@ static void functSoloMuteTrack(uint8_t n, uint8_t state)
         return;
     }
 
+    const uint8_t activeSampleTracks = getProjectActiveSampleTracks();
+    if (n >= activeSampleTracks)
+    {
+        return;
+    }
+
     if (state == buttonRelease)
     {
         if (MP->editTrackNameMode)
@@ -1904,18 +1952,24 @@ static void functSoloMuteTrack(uint8_t n, uint8_t state)
             if ((uint8_t)MP->soloTrack == n)
             {
                 MP->soloTrack = -1;
-                for (uint8_t i = 0; i < 8; i++)
+                for (uint8_t i = 0; i < activeSampleTracks; i++)
                 {
                     mtProject.values.trackMute[i] = 0;
-                    mtProject.values.midiTrackMute[i] = 0; // PNEM: MIDI Mixer: solo over 16 tracks
+                }
+                for (uint8_t i = 0; i < getProjectActiveMidiTracks(); i++)
+                {
+                    mtProject.values.midiTrackMute[i] = 0; // PNEM: MIDI Mixer: solo over all tracks
                 }
             }
             else
             {
-                for (uint8_t i = 0; i < 8; i++)
+                for (uint8_t i = 0; i < activeSampleTracks; i++)
                 {
                     mtProject.values.trackMute[i] = 1;
-                    mtProject.values.midiTrackMute[i] = 1; // PNEM: MIDI Mixer: solo over 16 tracks
+                }
+                for (uint8_t i = 0; i < getProjectActiveMidiTracks(); i++)
+                {
+                    mtProject.values.midiTrackMute[i] = 1; // PNEM: MIDI Mixer: solo over all tracks
                 }
                 mtProject.values.trackMute[n] = 0;
                 MP->soloTrack = n;
@@ -1927,7 +1981,7 @@ static void functSoloMuteTrack(uint8_t n, uint8_t state)
             MP->soloTrack = -1;
         }
 
-        for (uint8_t i = 0; i < 8; i++)
+        for (uint8_t i = 0; i < activeSampleTracks; i++)
         {
             engine.muteTrack(i, mtProject.values.trackMute[i]);
             MP->showLevelBar(i, &MP->trackLevel[i]);
@@ -2398,14 +2452,19 @@ void changeLimiterTreshold(int16_t value)
 
 void changeLimiterSidechain(int16_t value)
 {
-    if (mtProject.values.limiterSidechain + value < LIMITER_SIDECHAIN_MIN)
-        mtProject.values.limiterSidechain = LIMITER_SIDECHAIN_MIN;
-    else if (mtProject.values.limiterSidechain + value > LIMITER_SIDECHAIN_MAX)
-        mtProject.values.limiterSidechain = LIMITER_SIDECHAIN_MAX;
-    else
-        mtProject.values.limiterSidechain += value;
+    if (MP->limiterSidechainVisibleCount == 0)
+    {
+        return;
+    }
 
-    engine.setLimiterSidechain(mtProject.values.limiterSidechain);
+    const int maxIdx = static_cast<int>(MP->limiterSidechainVisibleCount) - 1;
+    int visibleIdx =
+      static_cast<int>(MP->getLimiterSidechainVisibleIdx(MP->getEffectiveLimiterSidechain())) +
+      static_cast<int>(value);
+    visibleIdx = clamp<int>(visibleIdx, 0, maxIdx);
+    mtProject.values.limiterSidechain = MP->limiterSidechainVisibleValues[visibleIdx];
+
+    engine.setLimiterSidechain(MP->getEffectiveLimiterSidechain());
 
     newFileManager.setProjectStructChanged();
 
@@ -3060,6 +3119,7 @@ void cMasterParams::lightUpPadBoard()
     padsBacklight.clearGlobalPads(0, 1, 1);
 
     bool isBeatSlice =
+      mtProject.values.lastUsedInstrument < kSampleInstrumentsCount &&
       mtProject.instrument[mtProject.values.lastUsedInstrument].playMode == playModeBeatSlice;
 
     if (isBeatSlice)
@@ -3084,6 +3144,7 @@ static void functPads(uint8_t pad, uint8_t state, int16_t velo)
     }
 
     bool isBeatSlice =
+      mtProject.values.lastUsedInstrument < kSampleInstrumentsCount &&
       mtProject.instrument[mtProject.values.lastUsedInstrument].playMode == playModeBeatSlice;
 
     if (state == buttonPress)
@@ -3228,6 +3289,11 @@ void changeMixerOnMidiCC(uint8_t cc_idx, uint8_t cc_value)
 
     uint8_t ccToIdx = cc_idx - MIXER_CC_RANGE_MIN;
 
+    if (ccToIdx < kSampleTracks && ccToIdx >= getProjectActiveSampleTracks())
+    {
+        return;
+    }
+
     *(indexedMixerValues[ccToIdx]) = ((uint16_t)(cc_value * 100)) / 127;
 
     if ((ccToIdx < 8) || (ccToIdx == 10))
@@ -3309,7 +3375,7 @@ void cMasterParams::setDefaultMidiTrackLevel(uint8_t n)
 void cMasterParams::updateMidiMeters()
 {
     constexpr float kTop = 94.0f; // below CE's red zone: a full velocity isn't clipping
-    for (uint8_t i = 0; i < 8; i++)
+    for (uint8_t i = 0; i < getProjectActiveMidiTracks(); i++)
     {
         const uint8_t peak = sequencer.midiMeterPeak[i];
         sequencer.midiMeterPeak[i] = 0;
@@ -3339,7 +3405,7 @@ void cMasterParams::updateMidiMeters()
 // Not after a level change while the button was held.
 static void functSoloMuteMidiTrack(uint8_t n, uint8_t state)
 {
-    if (MP->displayType != cMasterParams::displayMode::midiMixer || n >= 8)
+    if (MP->displayType != cMasterParams::displayMode::midiMixer || n >= getProjectActiveMidiTracks())
     {
         return;
     }
